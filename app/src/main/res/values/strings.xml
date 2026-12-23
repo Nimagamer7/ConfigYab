@@ -1,0 +1,138 @@
+<resources>
+    <string name="app_name">Config Yab</string>
+
+    <!-- Navigation -->
+    <string name="nav_discover">کشف</string>
+    <string name="nav_subscriptions">سابسکریپشن</string>
+    <string name="nav_saved">نشان‌شده</string>
+    <string name="nav_settings">تنظیمات</string>
+
+    <!-- Discover Screen -->
+    <string name="discover_title">Config Yab</string>
+    <string name="discover_subtitle">یافتن خودکار کانفیگ و مدیریت سابسکریپشن</string>
+    <string name="action_fetch_configs">دریافت کانفیگ‌ها</string>
+    <string name="action_fetching">در حال دریافت...</string>
+    <string name="action_ping_all">تست پینگ</string>
+    <string name="action_pinging">در حال تست...</string>
+    <string name="action_stop">توقف</string>
+    <string name="action_export_working">خروجی سالم‌ها</string>
+    <string name="action_paste_extract">استخراج از متن</string>
+    <string name="search_configs_hint">جستجو در نام، کشور یا آدرس سرور...</string>
+    <string name="stat_total_configs">کل کانفیگ‌ها</string>
+    <string name="stat_healthy_configs">سالم و فعال</string>
+    <string name="stat_best_ping">بهترین پینگ</string>
+    <string name="empty_discover_title">هنوز کانفیگی دریافت نشده</string>
+    <string name="empty_discover_desc">دکمه «دریافت کانفیگ‌ها» را بزنید تا از منابع عمومی و سابسکریپشن‌های شما کانفیگ‌ها جمع‌آوری شوند.</string>
+    <string name="empty_filter_title">نتیجه‌ای یافت نشد</string>
+    <string name="empty_filter_desc">فیلتر پروتکل یا عبارت جستجو را تغییر دهید.</string>
+
+    <!-- Sort & Filters -->
+    <string name="filter_all">همه</string>
+    <string name="sort_ping">کمترین پینگ</string>
+    <string name="sort_newest">جدیدترین</string>
+    <string name="sort_name">نام سرور</string>
+    <string name="sort_protocol">پروتکل</string>
+
+    <!-- Config Details & Actions -->
+    <string name="action_copy">کپی</string>
+    <string name="action_share">اشتراک‌گذاری</string>
+    <string name="action_qr">کد QR</string>
+    <string name="action_ping">پینگ</string>
+    <string name="action_favorite">نشان کردن</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_cancel">انصراف</string>
+    <string name="action_save">ذخیره</string>
+    <string name="action_add">افزودن</string>
+    <string name="action_edit">ویرایش</string>
+    <string name="action_update">بروزرسانی</string>
+    <string name="action_close">بستن</string>
+    <string name="action_clear">پاکسازی</string>
+    <string name="action_confirm">تایید</string>
+
+    <string name="ping_untested">تست نشده</string>
+    <string name="ping_timeout">تایم‌اوت</string>
+    <string name="ping_testing">در حال تست</string>
+
+    <string name="config_detail_title">جزئیات کانفیگ</string>
+    <string name="config_detail_protocol">پروتکل</string>
+    <string name="config_detail_host">آدرس سرور</string>
+    <string name="config_detail_port">پورت</string>
+    <string name="config_detail_security">امنیت</string>
+    <string name="config_detail_network">بستر انتقال</string>
+    <string name="config_detail_sni">SNI / دامنه</string>
+    <string name="config_detail_source">منبع</string>
+    <string name="config_detail_uri">لینک خام کانفیگ</string>
+    <string name="qr_dialog_title">اسکن در برنامه کلاینت</string>
+    <string name="qr_dialog_hint">با اسکن این کد در v2rayNG، Hiddify یا Shadowrocket کانفیگ را وارد کنید.</string>
+
+    <!-- Subscriptions Screen -->
+    <string name="subs_title">سابسکریپشن‌ها</string>
+    <string name="subs_update_all">آپدیت همه</string>
+    <string name="subs_add_new">افزودن سابسکریپشن</string>
+    <string name="subs_name_label">نام منبع</string>
+    <string name="subs_url_label">آدرس سابسکریپشن (HTTPS)</string>
+    <string name="subs_edit_title">ویرایش سابسکریپشن</string>
+    <string name="subs_type_builtin">منبع عمومی</string>
+    <string name="subs_type_personal">سابسکریپشن شخصی</string>
+    <string name="subs_never_updated">هرگز آپدیت نشده</string>
+    <string name="subs_empty_title">منبعی ثبت نشده است</string>
+    <string name="subs_empty_desc">آدرس سابسکریپشن شخصی یا فید عمومی را برای دریافت خودکار کانفیگ‌ها اضافه کنید.</string>
+    <string name="subs_preset_title">منابع عمومی پیشنهادی</string>
+    <string name="subs_paste_clipboard">جایگذاری از کلیپ‌بورد</string>
+    <string name="subs_export_bundle">ساخت سابسکریپشن</string>
+    <string name="subs_export_base64">کپی به صورت Base64</string>
+    <string name="subs_export_plain">کپی به صورت متن خام</string>
+    <string name="subs_export_file">ذخیره فایل سابسکریپشن</string>
+    <string name="subs_delete_confirm_title">حذف سابسکریپشن</string>
+    <string name="subs_delete_confirm_body">آیا مطمئن هستید که می‌خواهید این منبع و کانفیگ‌های مربوط به آن را حذف کنید؟</string>
+
+    <!-- Saved Screen -->
+    <string name="saved_title">نشان‌شده‌ها و استخراج</string>
+    <string name="saved_extract_card_title">استخراج هوشمند کانفیگ از متن</string>
+    <string name="saved_extract_card_desc">متن پیام کانال، لیست کانفیگ یا رشته Base64 را اینجا وارد کنید تا تمام لینک‌های معتبر استخراج شوند.</string>
+    <string name="saved_extract_hint">vless:// ... یا vmess:// ... یا متن کامل پیام</string>
+    <string name="saved_extract_button">استخراج و افزودن</string>
+    <string name="saved_empty_title">هنوز کانفیگی نشان نکرده‌اید</string>
+    <string name="saved_empty_desc">با لمس آیکون قلب روی هر کانفیگ، آن را برای دسترسی سریع و ساخت سابسکریپشن شخصی اینجا نگه دارید.</string>
+    <string name="saved_favorites_header">کانفیگ‌های نشان‌شده</string>
+    <string name="saved_copy_all">کپی همه</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">تنظیمات</string>
+    <string name="settings_section_network">شبکه و آپدیت</string>
+    <string name="settings_auto_update">بروزرسانی خودکار هنگام باز شدن</string>
+    <string name="settings_ping_timeout">زمان تایم‌اوت تست پینگ</string>
+    <string name="settings_hide_failed">مخفی کردن کانفیگ‌های ناموفق در کشف</string>
+    <string name="settings_section_appearance">ظاهر برنامه</string>
+    <string name="settings_theme">پوسته رنگ</string>
+    <string name="settings_theme_dark">تاریک</string>
+    <string name="settings_theme_light">روشن</string>
+    <string name="settings_theme_system">مطابق سیستم</string>
+    <string name="settings_section_data">مدیریت داده‌ها</string>
+    <string name="settings_export_title">خروجی گرفتن از کانفیگ‌های سالم</string>
+    <string name="settings_export_desc">ساخت لینک اشتراک Base64 یا ذخیره فایل متنی</string>
+    <string name="settings_clear_dead">حذف کانفیگ‌های تایم‌اوت</string>
+    <string name="settings_clear_dead_desc">حذف سرورهایی که در آخرین تست پاسخ ندادند</string>
+    <string name="settings_reset_all">پاکسازی تمام کش کانفیگ‌ها</string>
+    <string name="settings_reset_all_desc">سابسکریپشن‌ها حفظ می‌شوند و فقط لیست کانفیگ‌ها پاک می‌شود</string>
+    <string name="settings_about_title">درباره Config Yab</string>
+    <string name="settings_about_note">این برنامه یک ابزار کشف، پارس، تست پینگ TCP واقعی و مدیریت سابسکریپشن است. برای اتصال نهایی، کانفیگ را کپی کرده یا با QR کد به کلاینت‌های استاندارد وارد کنید.</string>
+
+    <!-- Messages / Snackbars -->
+    <string name="msg_copied">در کلیپ‌بورد کپی شد</string>
+    <string name="msg_no_configs_to_export">کانفیگی برای خروجی گرفتن وجود ندارد</string>
+    <string name="msg_invalid_url">لطفاً یک آدرس معتبر HTTPS یا HTTP وارد کنید</string>
+    <string name="msg_saved_file">فایل سابسکریپشن با موفقیت ذخیره شد</string>
+    <string name="msg_clipboard_empty">کلیپ‌بورد خالی است</string>
+    <string name="msg_cleared_dead">کانفیگ‌های تایم‌اوت حذف شدند</string>
+    <string name="msg_cleared_cache">کش کانفیگ‌ها پاک شد</string>
+    <string name="msg_no_links_found">هیچ کانفیگ معتبری در متن یافت نشد</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_back">بازگشت</string>
+    <string name="cd_clear_search">پاک کردن جستجو</string>
+    <string name="cd_sort">مرتب‌سازی</string>
+    <string name="cd_hero_bg">تصویر پس‌زمینه شبکه</string>
+    <string name="cd_empty_state">تصویر حالت خالی</string>
+    <string name="cd_qr_code">کد QR کانفیگ</string>
+</resources>

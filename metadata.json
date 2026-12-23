@@ -1,0 +1,6 @@
+{
+  "name": "Config Yab",
+  "description": "جستجوگر هوشمند کانفیگ‌های V2Ray و مدیریت و آپدیت خودکار سابسکریپشن‌ها با تست پینگ واقعی و تولید QR کد",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

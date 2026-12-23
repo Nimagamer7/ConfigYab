@@ -1,0 +1,46 @@
+name: Build Windows EXE & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+
+      - name: Build ConfigYab.exe
+        run: pyinstaller --onefile --windowed --name ConfigYab windows/config_yab_win.py
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ConfigYab-Windows-EXE
+          path: dist/ConfigYab.exe
+
+      - name: Publish Windows Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: Config Yab - Windows EXE
+          files: dist/ConfigYab.exe

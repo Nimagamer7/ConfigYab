@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserSettings
+import com.example.data.model.PingMode
 import com.example.data.model.ProxyConfigEntity
 import com.example.data.model.ProxyProtocol
 import com.example.data.model.SortOption
 import com.example.data.model.SubscriptionEntity
+import com.example.data.network.RealDelayTester
 import com.example.data.repository.ConfigRepository
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.CancellationException
@@ -36,7 +38,8 @@ data class SyncProgress(
 data class PingProgress(
     val isRunning: Boolean = false,
     val completed: Int = 0,
-    val total: Int = 0
+    val total: Int = 0,
+    val mode: PingMode = PingMode.REAL_DELAY
 )
 
 data class DiscoverStats(
@@ -56,10 +59,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
     private val preferences = UserPreferences(application)
+    private val realDelayTester = RealDelayTester(application)
     private val repository = ConfigRepository(
         subscriptionDao = database.subscriptionDao(),
-        configDao = database.configDao()
+        configDao = database.configDao(),
+        realDelayTester = realDelayTester
     )
+
+    val xrayVersion: String? by lazy { repository.getXrayVersion() }
 
     val settings: StateFlow<UserSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
@@ -350,8 +357,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFavorite(config: ProxyConfigEntity) {
         viewModelScope.launch {
             repository.toggleFavorite(config)
-            if (_selectedConfigForDetail.value?.id == config.id) {
-                _selectedConfigForDetail.value = config.copy(isFavorite = !config.isFavorite)
+            _selectedConfigForDetail.value?.let { current ->
+                if (current.id == config.id) {
+                    _selectedConfigForDetail.value = current.copy(isFavorite = !current.isFavorite)
+                }
             }
         }
     }
@@ -370,10 +379,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (config.id in _pingingConfigIds.value) return
         viewModelScope.launch {
             _pingingConfigIds.value = _pingingConfigIds.value + config.id
+            val mode = settings.value.pingMode
+            val testUrl = settings.value.realDelayTestUrl
             try {
-                val ms = repository.pingSingle(config, settings.value.pingTimeoutMs)
-                if (_selectedConfigForDetail.value?.id == config.id) {
-                    _selectedConfigForDetail.value = config.copy(pingMs = ms, pingTestedAt = System.currentTimeMillis())
+                val ms = repository.pingSingle(
+                    config = config,
+                    timeoutMs = settings.value.pingTimeoutMs,
+                    mode = mode,
+                    testUrl = testUrl
+                )
+                _selectedConfigForDetail.value?.let { current ->
+                    if (current.id == config.id) {
+                        _selectedConfigForDetail.value = current.copy(
+                            pingMs = ms,
+                            pingTestedAt = System.currentTimeMillis(),
+                            pingType = mode.storageKey
+                        )
+                    }
                 }
             } finally {
                 _pingingConfigIds.value = _pingingConfigIds.value - config.id
@@ -387,19 +409,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("کانفیگی برای تست پینگ وجود ندارد")
             return
         }
-        // Cap single sweep to 180 configs for responsiveness
-        val batch = targets.take(180)
+        val mode = settings.value.pingMode
+        val testUrl = settings.value.realDelayTestUrl
+        val batchLimit = if (mode == PingMode.REAL_DELAY) 100 else 180
+        val batch = targets.take(batchLimit)
         pingJob = viewModelScope.launch {
             try {
-                _pingProgress.value = PingProgress(isRunning = true, completed = 0, total = batch.size)
-                repository.pingAll(batch, settings.value.pingTimeoutMs) { done, total ->
-                    _pingProgress.value = PingProgress(isRunning = true, completed = done, total = total)
+                _pingProgress.value = PingProgress(
+                    isRunning = true,
+                    completed = 0,
+                    total = batch.size,
+                    mode = mode
+                )
+                repository.pingAll(
+                    configs = batch,
+                    timeoutMs = settings.value.pingTimeoutMs,
+                    mode = mode,
+                    testUrl = testUrl
+                ) { done, total ->
+                    _pingProgress.value = PingProgress(
+                        isRunning = true,
+                        completed = done,
+                        total = total,
+                        mode = mode
+                    )
                 }
-                emitMessage("تست پینگ ${batch.size} کانفیگ پایان یافت")
+                val label = if (mode == PingMode.REAL_DELAY) "تست واقعی Xray" else "تست پینگ TCP"
+                emitMessage("$label برای ${batch.size} کانفیگ پایان یافت")
             } catch (_: CancellationException) {
                 emitMessage("تست پینگ متوقف شد")
             } finally {
-                _pingProgress.value = PingProgress(isRunning = false)
+                _pingProgress.value = PingProgress(isRunning = false, mode = mode)
             }
         }
     }
@@ -417,6 +457,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPingTimeout(timeoutMs: Int) {
         viewModelScope.launch { preferences.setPingTimeoutMs(timeoutMs) }
+    }
+
+    fun setPingMode(mode: PingMode) {
+        viewModelScope.launch { preferences.setPingMode(mode) }
+    }
+
+    fun setRealDelayTestUrl(url: String) {
+        viewModelScope.launch { preferences.setRealDelayTestUrl(url) }
     }
 
     fun setAutoUpdateOnStart(enabled: Boolean) {

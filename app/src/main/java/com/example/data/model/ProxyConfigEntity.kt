@@ -33,6 +33,10 @@ data class ProxyConfigEntity(
      */
     val pingMs: Int? = null,
     val pingTestedAt: Long = 0L,
+    /**
+     * "real" = Xray-core end-to-end HTTP Real Delay, "tcp" = raw TCP handshake, "" = legacy/untested
+     */
+    val pingType: String = "",
     val addedAt: Long = System.currentTimeMillis(),
     val fingerprint: String
 ) {
@@ -44,4 +48,7 @@ data class ProxyConfigEntity(
 
     val isFailed: Boolean
         get() = pingMs != null && pingMs < 0
+
+    val isRealDelayResult: Boolean
+        get() = pingType.equals(PingMode.REAL_DELAY.storageKey, ignoreCase = true)
 }

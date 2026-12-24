@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CleaningServices
@@ -48,14 +50,19 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.UserSettings
+import com.example.data.model.PingMode
+import com.example.data.network.RealDelayTester
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LocalSignalColors
 
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
+    xrayVersion: String?,
     onAutoUpdateChange: (Boolean) -> Unit,
     onHideFailedChange: (Boolean) -> Unit,
+    onPingModeChange: (PingMode) -> Unit,
+    onTestUrlChange: (String) -> Unit,
     onPingTimeoutChange: (Int) -> Unit,
     onMaxPerFeedChange: (Int) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
@@ -158,19 +165,73 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = stringResource(R.string.settings_ping_timeout),
+                            text = stringResource(R.string.settings_ping_mode),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.pingMode == PingMode.REAL_DELAY,
+                            onClick = { onPingModeChange(PingMode.REAL_DELAY) },
+                            label = {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(stringResource(R.string.ping_mode_real))
+                                }
+                            },
+                            modifier = Modifier.testTag("setting_mode_real")
+                        )
+                        FilterChip(
+                            selected = settings.pingMode == PingMode.TCP,
+                            onClick = { onPingModeChange(PingMode.TCP) },
+                            label = { Text(stringResource(R.string.ping_mode_tcp)) },
+                            modifier = Modifier.testTag("setting_mode_tcp")
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.settings_test_url),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RealDelayTester.PRESET_TEST_URLS.forEach { (label, url) ->
+                                FilterChip(
+                                    selected = settings.realDelayTestUrl == url,
+                                    onClick = { onTestUrlChange(url) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        color = sig.borderSubtle.copy(alpha = 0.6f)
+                    )
+
+                    Text(
+                        text = stringResource(R.string.settings_ping_timeout),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(1500, 3000, 5000).forEach { timeout ->
+                            listOf(3000, 5000, 8000).forEach { timeout ->
                                 FilterChip(
                                     selected = settings.pingTimeoutMs == timeout,
                                     onClick = { onPingTimeoutChange(timeout) },
-                                    label = { Text("${timeout / 1000.0}s") }
+                                    label = { Text("${timeout / 1000}s") }
                                 )
                             }
                         }
@@ -321,6 +382,16 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!xrayVersion.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = "Xray-core: $xrayVersion",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             }

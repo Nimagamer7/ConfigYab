@@ -160,6 +160,7 @@ fun ProxyConfigCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     PingBadge(
                         pingMs = config.pingMs,
+                        pingType = config.pingType,
                         isPinging = isPinging,
                         onClick = onPingClick
                     )
@@ -279,16 +280,20 @@ fun ProxyConfigCard(
 @Composable
 fun PingBadge(
     pingMs: Int?,
+    pingType: String = "",
     isPinging: Boolean,
     onClick: () -> Unit
 ) {
     val sig = LocalSignalColors.current
+    val isReal = pingType.equals("real", ignoreCase = true)
+    val goodLimit = if (isReal) 700 else 250
+    val mediumLimit = if (isReal) 1600 else 600
     val (bg, fg, label) = when {
         isPinging -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, "")
-        pingMs == null -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "پینگ")
-        pingMs < 0 -> Triple(sig.badContainer, sig.bad, "تایم‌اوت")
-        pingMs <= 250 -> Triple(sig.goodContainer, sig.good, "${pingMs}ms")
-        pingMs <= 600 -> Triple(sig.mediumContainer, sig.medium, "${pingMs}ms")
+        pingMs == null -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "تست")
+        pingMs < 0 -> Triple(sig.badContainer, sig.bad, if (isReal) "ناموفق" else "تایم‌اوت")
+        pingMs <= goodLimit -> Triple(sig.goodContainer, sig.good, "${pingMs}ms")
+        pingMs <= mediumLimit -> Triple(sig.mediumContainer, sig.medium, "${pingMs}ms")
         else -> Triple(sig.badContainer, sig.bad, "${pingMs}ms")
     }
 
@@ -308,30 +313,41 @@ fun PingBadge(
                 color = fg
             )
         } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (pingMs != null && pingMs >= 0) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(fg)
-                    )
-                }
-                CompositionLocalProvider(
-                    LocalLayoutDirection provides if (pingMs != null && pingMs >= 0) LayoutDirection.Ltr else LayoutDirection.Rtl
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = label,
-                        style = if (pingMs != null && pingMs >= 0) {
-                            MonoTextStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-                        },
-                        color = fg
-                    )
+                    if (pingMs != null && pingMs >= 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(fg)
+                        )
+                    }
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides if (pingMs != null && pingMs >= 0) LayoutDirection.Ltr else LayoutDirection.Rtl
+                    ) {
+                        Text(
+                            text = label,
+                            style = if (pingMs != null && pingMs >= 0) {
+                                MonoTextStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            } else {
+                                MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                            },
+                            color = fg
+                        )
+                    }
+                }
+                if (pingMs != null && pingType.isNotBlank()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = if (isReal) "REAL" else "TCP",
+                            style = MonoTextStyle.copy(fontSize = 8.5.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
+                            color = fg.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
         }
@@ -473,7 +489,12 @@ fun ConfigDetailBottomSheet(
                         }
                     }
                 }
-                PingBadge(config.pingMs, isPinging, onClick = onPing)
+                PingBadge(
+                    pingMs = config.pingMs,
+                    pingType = config.pingType,
+                    isPinging = isPinging,
+                    onClick = onPing
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -500,6 +521,12 @@ fun ConfigDetailBottomSheet(
                         DetailRow(stringResource(R.string.config_detail_sni), config.sni, ltr = true)
                     }
                     DetailRow(stringResource(R.string.config_detail_source), config.sourceName.ifBlank { "منبع عمومی" })
+                    if (config.pingMs != null && config.pingType.isNotBlank()) {
+                        DetailRow(
+                            label = stringResource(R.string.config_detail_test_type),
+                            value = if (config.isRealDelayResult) "Real Delay (Xray-core)" else "TCP Handshake"
+                        )
+                    }
                 }
             }
 

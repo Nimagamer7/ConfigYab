@@ -12,9 +12,12 @@
     <string name="discover_subtitle">یافتن خودکار کانفیگ و مدیریت سابسکریپشن</string>
     <string name="action_fetch_configs">دریافت کانفیگ‌ها</string>
     <string name="action_fetching">در حال دریافت...</string>
-    <string name="action_ping_all">تست پینگ</string>
+    <string name="action_ping_all">تست واقعی</string>
+    <string name="action_ping_tcp">تست TCP</string>
     <string name="action_pinging">در حال تست...</string>
     <string name="action_stop">توقف</string>
+    <string name="ping_mode_real">Real Delay (Xray)</string>
+    <string name="ping_mode_tcp">TCP سریع</string>
     <string name="action_export_working">خروجی سالم‌ها</string>
     <string name="action_paste_extract">استخراج از متن</string>
     <string name="search_configs_hint">جستجو در نام، کشور یا آدرس سرور...</string>
@@ -61,6 +64,7 @@
     <string name="config_detail_network">بستر انتقال</string>
     <string name="config_detail_sni">SNI / دامنه</string>
     <string name="config_detail_source">منبع</string>
+    <string name="config_detail_test_type">روش آخرین تست</string>
     <string name="config_detail_uri">لینک خام کانفیگ</string>
     <string name="qr_dialog_title">اسکن در برنامه کلاینت</string>
     <string name="qr_dialog_hint">با اسکن این کد در v2rayNG، Hiddify یا Shadowrocket کانفیگ را وارد کنید.</string>
@@ -102,6 +106,8 @@
     <string name="settings_section_network">شبکه و آپدیت</string>
     <string name="settings_auto_update">بروزرسانی خودکار هنگام باز شدن</string>
     <string name="settings_ping_timeout">زمان تایم‌اوت تست پینگ</string>
+    <string name="settings_ping_mode">روش تست اتصال (پینگ)</string>
+    <string name="settings_test_url">آدرس تست Real Delay</string>
     <string name="settings_hide_failed">مخفی کردن کانفیگ‌های ناموفق در کشف</string>
     <string name="settings_section_appearance">ظاهر برنامه</string>
     <string name="settings_theme">پوسته رنگ</string>
@@ -116,7 +122,7 @@
     <string name="settings_reset_all">پاکسازی تمام کش کانفیگ‌ها</string>
     <string name="settings_reset_all_desc">سابسکریپشن‌ها حفظ می‌شوند و فقط لیست کانفیگ‌ها پاک می‌شود</string>
     <string name="settings_about_title">درباره Config Yab</string>
-    <string name="settings_about_note">این برنامه یک ابزار کشف، پارس، تست پینگ TCP واقعی و مدیریت سابسکریپشن است. برای اتصال نهایی، کانفیگ را کپی کرده یا با QR کد به کلاینت‌های استاندارد وارد کنید.</string>
+    <string name="settings_about_note">این برنامه مجهز به هسته داخلی Xray-core برای تست واقعی عبور ترافیک (Real Delay) و همچنین تست سریع TCP است. برای اتصال نهایی، کانفیگ را کپی کرده یا با QR کد به کلاینت‌های استاندارد وارد کنید.</string>
 
     <!-- Messages / Snackbars -->
     <string name="msg_copied">در کلیپ‌بورد کپی شد</string>

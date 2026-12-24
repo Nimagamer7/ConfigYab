@@ -3,8 +3,10 @@ package com.example.data.repository
 import com.example.data.local.ConfigDao
 import com.example.data.local.SubscriptionDao
 import com.example.data.model.BuiltInFeeds
+import com.example.data.model.PingMode
 import com.example.data.model.ProxyConfigEntity
 import com.example.data.model.SubscriptionEntity
+import com.example.data.network.RealDelayTester
 import com.example.data.network.SubscriptionFetcher
 import com.example.data.network.TcpPingTester
 import com.example.data.parser.Base64Codec
@@ -22,7 +24,8 @@ class ConfigRepository(
     private val subscriptionDao: SubscriptionDao,
     private val configDao: ConfigDao,
     private val fetcher: SubscriptionFetcher = SubscriptionFetcher(),
-    private val pingTester: TcpPingTester = TcpPingTester()
+    private val pingTester: TcpPingTester = TcpPingTester(),
+    private val realDelayTester: RealDelayTester? = null
 ) {
     val subscriptionsFlow: Flow<List<SubscriptionEntity>> = subscriptionDao.observeAll()
     val configsFlow: Flow<List<ProxyConfigEntity>> = configDao.observeAll()
@@ -174,24 +177,59 @@ class ConfigRepository(
 
     suspend fun clearAllCache(): Int = configDao.deleteAllNonFavorites()
 
-    suspend fun pingSingle(config: ProxyConfigEntity, timeoutMs: Int): Int {
-        val ms = pingTester.pingSingle(config.host, config.port, timeoutMs)
-        configDao.updatePing(config.id, ms, System.currentTimeMillis())
+    fun getXrayVersion(): String? = realDelayTester?.getXrayVersion()
+
+    suspend fun pingSingle(
+        config: ProxyConfigEntity,
+        timeoutMs: Int,
+        mode: PingMode = PingMode.TCP,
+        testUrl: String = RealDelayTester.DEFAULT_TEST_URL
+    ): Int {
+        val effectiveMode = if (mode == PingMode.REAL_DELAY && realDelayTester != null) {
+            PingMode.REAL_DELAY
+        } else {
+            PingMode.TCP
+        }
+        val ms = if (effectiveMode == PingMode.REAL_DELAY) {
+            realDelayTester!!.testSingle(config, timeoutMs, testUrl)
+        } else {
+            pingTester.pingSingle(config.host, config.port, timeoutMs)
+        }
+        configDao.updatePing(config.id, ms, System.currentTimeMillis(), effectiveMode.storageKey)
         return ms
     }
 
     suspend fun pingAll(
         configs: List<ProxyConfigEntity>,
         timeoutMs: Int,
+        mode: PingMode = PingMode.TCP,
+        testUrl: String = RealDelayTester.DEFAULT_TEST_URL,
         onProgress: (completed: Int, total: Int) -> Unit
     ) {
-        pingTester.pingBatch(
-            configs = configs,
-            timeoutMs = timeoutMs,
-            concurrency = 12
-        ) { configId, pingMs, completed, total ->
-            configDao.updatePing(configId, pingMs, System.currentTimeMillis())
-            onProgress(completed, total)
+        val effectiveMode = if (mode == PingMode.REAL_DELAY && realDelayTester != null) {
+            PingMode.REAL_DELAY
+        } else {
+            PingMode.TCP
+        }
+        if (effectiveMode == PingMode.REAL_DELAY) {
+            realDelayTester!!.testBatch(
+                configs = configs,
+                timeoutMs = timeoutMs,
+                testUrl = testUrl,
+                tcpPreFilter = pingTester
+            ) { configId, pingMs, completed, total ->
+                configDao.updatePing(configId, pingMs, System.currentTimeMillis(), effectiveMode.storageKey)
+                onProgress(completed, total)
+            }
+        } else {
+            pingTester.pingBatch(
+                configs = configs,
+                timeoutMs = timeoutMs,
+                concurrency = 12
+            ) { configId, pingMs, completed, total ->
+                configDao.updatePing(configId, pingMs, System.currentTimeMillis(), effectiveMode.storageKey)
+                onProgress(completed, total)
+            }
         }
     }
 

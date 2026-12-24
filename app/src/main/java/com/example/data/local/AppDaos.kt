@@ -75,8 +75,8 @@ interface ConfigDao {
     @Query("UPDATE proxy_configs SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
-    @Query("UPDATE proxy_configs SET pingMs = :pingMs, pingTestedAt = :testedAt WHERE id = :id")
-    suspend fun updatePing(id: Long, pingMs: Int, testedAt: Long)
+    @Query("UPDATE proxy_configs SET pingMs = :pingMs, pingTestedAt = :testedAt, pingType = :pingType WHERE id = :id")
+    suspend fun updatePing(id: Long, pingMs: Int, testedAt: Long, pingType: String)
 
     @Query("DELETE FROM proxy_configs WHERE id = :id")
     suspend fun deleteById(id: Long)

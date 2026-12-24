@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.PingMode
 import com.example.data.model.ProxyConfigEntity
 import com.example.data.model.ProxyProtocol
 import com.example.data.model.SortOption
@@ -96,12 +97,14 @@ fun DiscoverScreen(
     searchQuery: String,
     selectedProtocol: ProxyProtocol?,
     sortOption: SortOption,
+    pingMode: PingMode,
     syncProgress: SyncProgress,
     pingProgress: PingProgress,
     pingingConfigIds: Set<Long>,
     onSearchChange: (String) -> Unit,
     onSelectProtocol: (ProxyProtocol?) -> Unit,
     onSelectSort: (SortOption) -> Unit,
+    onSelectPingMode: (PingMode) -> Unit,
     onFetchAll: () -> Unit,
     onCancelSync: () -> Unit,
     onPingAll: () -> Unit,
@@ -127,8 +130,10 @@ fun DiscoverScreen(
         item(key = "hero") {
             DiscoverHeroCard(
                 stats = stats,
+                pingMode = pingMode,
                 syncProgress = syncProgress,
                 pingProgress = pingProgress,
+                onSelectPingMode = onSelectPingMode,
                 onFetchAll = onFetchAll,
                 onCancelSync = onCancelSync,
                 onPingAll = onPingAll,
@@ -172,8 +177,10 @@ fun DiscoverScreen(
                                     } else {
                                         "در حال اتصال به منابع..."
                                     }
+                                } else if (pingProgress.mode == PingMode.REAL_DELAY) {
+                                    "تست واقعی Xray (${pingProgress.completed}/${pingProgress.total})"
                                 } else {
-                                    "تست پینگ واقعی TCP (${pingProgress.completed}/${pingProgress.total})"
+                                    "تست پینگ TCP (${pingProgress.completed}/${pingProgress.total})"
                                 }
                                 Text(
                                     text = label,
@@ -412,8 +419,10 @@ fun DiscoverScreen(
 @Composable
 private fun DiscoverHeroCard(
     stats: DiscoverStats,
+    pingMode: PingMode,
     syncProgress: SyncProgress,
     pingProgress: PingProgress,
+    onSelectPingMode: (PingMode) -> Unit,
     onFetchAll: () -> Unit,
     onCancelSync: () -> Unit,
     onPingAll: () -> Unit,
@@ -538,7 +547,75 @@ private fun DiscoverHeroCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Quick mode toggle: Real Delay (Xray) vs fast TCP Ping
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isReal = pingMode == PingMode.REAL_DELAY
+                    FilterChip(
+                        selected = isReal,
+                        onClick = { onSelectPingMode(PingMode.REAL_DELAY) },
+                        label = {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = stringResource(R.string.ping_mode_real),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NeonEmerald.copy(alpha = 0.22f),
+                            selectedLabelColor = NeonEmerald,
+                            containerColor = Color.White.copy(alpha = 0.06f),
+                            labelColor = Color(0xFFB8CCE0)
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isReal,
+                            borderColor = Color.White.copy(alpha = 0.14f),
+                            selectedBorderColor = NeonEmerald.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("mode_real_delay_chip")
+                    )
+                    FilterChip(
+                        selected = !isReal,
+                        onClick = { onSelectPingMode(PingMode.TCP) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.ping_mode_tcp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElectricCyan.copy(alpha = 0.22f),
+                            selectedLabelColor = ElectricCyan,
+                            containerColor = Color.White.copy(alpha = 0.06f),
+                            labelColor = Color(0xFFB8CCE0)
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = !isReal,
+                            borderColor = Color.White.copy(alpha = 0.14f),
+                            selectedBorderColor = ElectricCyan.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .weight(0.8f)
+                            .testTag("mode_tcp_ping_chip")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Action buttons row
                 Row(
@@ -575,8 +652,11 @@ private fun DiscoverHeroCard(
                         onClick = if (pingProgress.isRunning) onCancelPing else onPingAll,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (pingProgress.isRunning) Color(0xFFFB7185) else Color.White.copy(alpha = 0.14f),
-                            contentColor = if (pingProgress.isRunning) ObsidianVoid else Color.White
+                            containerColor = if (pingProgress.isRunning) Color(0xFFFB7185)
+                            else if (pingMode == PingMode.REAL_DELAY) NeonEmerald.copy(alpha = 0.9f)
+                            else Color.White.copy(alpha = 0.14f),
+                            contentColor = if (pingProgress.isRunning || pingMode == PingMode.REAL_DELAY) ObsidianVoid
+                            else Color.White
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -590,9 +670,12 @@ private fun DiscoverHeroCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (pingProgress.isRunning) stringResource(R.string.action_stop)
-                            else stringResource(R.string.action_ping_all),
-                            fontWeight = FontWeight.SemiBold,
+                            text = when {
+                                pingProgress.isRunning -> stringResource(R.string.action_stop)
+                                pingMode == PingMode.REAL_DELAY -> stringResource(R.string.action_ping_all)
+                                else -> stringResource(R.string.action_ping_tcp)
+                            },
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }

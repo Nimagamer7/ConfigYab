@@ -39,3 +39,15 @@ data class SubscriptionUserInfo(
     val usageFraction: Float
         get() = if (totalBytes > 0L) (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
+
+enum class PingMode(val storageKey: String) {
+    REAL_DELAY("real"),
+    TCP("tcp");
+
+    companion object {
+        fun fromKey(raw: String?): PingMode = when (raw?.lowercase()) {
+            "tcp" -> TCP
+            else -> REAL_DELAY
+        }
+    }
+}

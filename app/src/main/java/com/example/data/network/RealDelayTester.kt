@@ -246,11 +246,15 @@ class RealDelayTester(private val context: Context) {
         return try {
             stopXrayQuietly()
 
-            val runRequestJson = JSONObject().apply {
-                put("datDir", xrayDir.absolutePath)
-                put("configJSON", fullConfigJson)
-            }.toString()
-            val encodedRunRequest = Base64Codec.encodeToString(runRequestJson)
+            val encodedRunRequest = runCatching {
+                LibXray.newXrayRunFromJSONRequest(xrayDir.absolutePath, fullConfigJson)
+            }.getOrElse {
+                val runRequestJson = JSONObject().apply {
+                    put("datDir", xrayDir.absolutePath)
+                    put("configJSON", fullConfigJson)
+                }.toString()
+                Base64Codec.encodeToString(runRequestJson)
+            }
             val startRaw = LibXray.runXrayFromJSON(encodedRunRequest)
             val startResp = decodeResponseJson(startRaw)
             if (startResp == null || !startResp.optBoolean("success", false)) {
@@ -339,6 +343,15 @@ class RealDelayTester(private val context: Context) {
         val cleanUri = rawUri.trim()
         if (cleanUri.isEmpty()) return null to "لینک خالی است"
 
+        // Prefer our canonical pure-Kotlin builder for standard protocols so we avoid Go's
+        // non-omitempty round-trip fields (e.g. "allowInsecure": false, nulls) from libXray.
+        val canonical = runCatching {
+            XrayOutboundSanitizer.buildFallbackOutbound(cleanUri)
+        }.getOrNull()
+        if (canonical != null) {
+            return canonical to null
+        }
+
         var libError: String? = null
         val fromLib = runCatching {
             val encodedLink = Base64Codec.encodeToString(cleanUri)
@@ -371,14 +384,6 @@ class RealDelayTester(private val context: Context) {
         }.getOrNull()
 
         if (fromLib != null) return fromLib to null
-
-        val fallback = runCatching {
-            XrayOutboundSanitizer.buildFallbackOutbound(cleanUri)
-        }.getOrNull()
-        if (fallback != null) {
-            return fallback to null
-        }
-
         return null to (libError ?: "تبدیل کانفیگ ناموفق")
     }
 
@@ -399,7 +404,6 @@ class RealDelayTester(private val context: Context) {
                         put("protocol", "http")
                         put("listen", "127.0.0.1")
                         put("port", localPort)
-                        put("settings", JSONObject().put("allowTransparent", false))
                     }
                 )
             )
@@ -462,12 +466,15 @@ class RealDelayTester(private val context: Context) {
 
     private fun shortenError(raw: String?): String {
         val clean = raw?.replace('\n', ' ')?.trim().orEmpty()
+            .replace("infra/conf/serial: failed to parse json config > ", "")
+            .replace("infra/conf/serial: failed to load config: ", "")
+            .trim()
         if (clean.isEmpty()) return "ناموفق"
         return when {
             clean.contains("allowInsecure", ignoreCase = true) -> "خطای allowInsecure"
             clean.contains("Flow for Trojan", ignoreCase = true) -> "پارامتر flow نامعتبر"
             clean.contains("address already in use", ignoreCase = true) -> "پورت محلی مشغول"
-            else -> if (clean.length > 48) clean.take(45) + "..." else clean
+            else -> if (clean.length > 140) clean.take(137) + "..." else clean
         }
     }
 

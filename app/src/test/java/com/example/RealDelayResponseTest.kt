@@ -46,6 +46,7 @@ class RealDelayResponseTest {
             {
               "protocol": "vless",
               "streamSettings": {
+                "network": "xhttp",
                 "security": "tls",
                 "tlsSettings": {
                   "serverName": "example.com",
@@ -151,6 +152,58 @@ class RealDelayResponseTest {
             "trojan://mypass@example.org:443?security=tls&allowInsecure=1&type=ws&path=%2Fray#T1"
         )
         assertNotNull(trojan)
-        assertFalse(trojan!!.getJSONObject("streamSettings").getJSONObject("tlsSettings").has("allowInsecure"))
+        val trojanStream = trojan!!.getJSONObject("streamSettings")
+        assertFalse(trojanStream.getJSONObject("tlsSettings").has("allowInsecure"))
+        assertEquals("ws", trojanStream.getString("network"))
+        assertTrue(trojanStream.has("wsSettings"))
+    }
+
+    @Test
+    fun sanitizeRemovesNullsAndMismatchedTransports() {
+        val outbound = JSONObject(
+            """
+            {
+              "protocol": "trojan",
+              "sendThrough": null,
+              "streamSettings": {
+                "network": "ws",
+                "security": "tls",
+                "tlsSettings": { "serverName": "example.com", "allowInsecure": false, "pinnedPeerCertSha256": null },
+                "wsSettings": { "path": "/" },
+                "rawSettings": { "header": { "type": "none" } },
+                "grpcSettings": null
+              }
+            }
+            """.trimIndent()
+        )
+        XrayOutboundSanitizer.sanitizeForXray26(outbound)
+        assertFalse(outbound.has("sendThrough"))
+        val stream = outbound.getJSONObject("streamSettings")
+        assertFalse(stream.has("rawSettings"))
+        assertFalse(stream.has("grpcSettings"))
+        assertTrue(stream.has("wsSettings"))
+        val tls = stream.getJSONObject("tlsSettings")
+        assertFalse(tls.has("allowInsecure"))
+        assertFalse(tls.has("pinnedPeerCertSha256"))
+    }
+
+    @Test
+    fun fallbackDropsVlessFlowOnWebSocketAndNormalizesVmessCipher() {
+        val vlessWs = XrayOutboundSanitizer.buildFallbackOutbound(
+            "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?security=tls&type=ws&flow=xtls-rprx-vision#WS"
+        )
+        assertNotNull(vlessWs)
+        val wsUser = vlessWs!!.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertFalse(wsUser.has("flow"))
+
+        val vmessJson = Base64Codec.encodeToString(
+            """{"v":"2","ps":"test","add":"1.2.3.4","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","scy":"invalid","net":"ws","tls":"tls","path":"/vm"}"""
+        )
+        val vmess = XrayOutboundSanitizer.buildFallbackOutbound("vmess://$vmessJson")
+        assertNotNull(vmess)
+        val vmUser = vmess!!.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0)
+        assertEquals("auto", vmUser.getString("security"))
     }
 }

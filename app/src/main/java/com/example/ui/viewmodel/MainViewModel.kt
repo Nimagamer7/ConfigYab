@@ -164,7 +164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     {
                         when {
                             it.isReachable -> 0
-                            it.pingMs == null -> 1
+                            it.isFailed -> 1
                             else -> 2
                         }
                     },
@@ -426,7 +426,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val mode = settings.value.pingMode
         val testUrl = settings.value.realDelayTestUrl
         val batchLimit = if (mode == PingMode.REAL_DELAY) 100 else 180
-        val batch = targets.take(batchLimit)
+        val untested = targets.filter { it.pingMs == null }
+        val batch = if (untested.isNotEmpty()) {
+            (untested + targets.filter { it.pingMs != null }).take(batchLimit)
+        } else {
+            targets.take(batchLimit)
+        }
         pingJob = viewModelScope.launch {
             try {
                 _pingProgress.value = PingProgress(

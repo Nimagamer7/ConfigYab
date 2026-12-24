@@ -7,53 +7,90 @@ import java.net.URLDecoder
 import java.util.Locale
 
 /**
- * Sanitizes and builds Xray-core v26+ outbound JSON objects.
+ * Builds and sanitizes Xray-core v26+ outbound JSON objects.
  *
- * Key responsibilities:
- * 1. Recursively removes deprecated/removed fields such as "allowInsecure" (even when false!)
- *    and "ipsBlocked", which cause Xray-core v26.x (post June 1, 2026) to reject the config.
- * 2. Preserves TLS/REALITY SNI and transport Host/authority headers before substituting a
- *    native-DNS-resolved IP for Android (avoiding Go's missing /etc/resolv.conf fallback).
- * 3. Provides a pure-Kotlin fallback URI -> Xray outbound converter for vless, vmess, trojan, ss.
+ * Why a pure-Kotlin builder is preferred over libXray's convertShareLinksToXrayJson:
+ * Go's json.Marshal on *conf.Config emits non-omitempty fields (including "allowInsecure": false,
+ * nulls, and unused transport structs) that fail Xray-core v26.6+ infra/conf/serial re-parsing.
  */
 object XrayOutboundSanitizer {
 
-    private val REMOVED_KEYS = setOf("allowInsecure", "ipsBlocked")
+    private val REMOVED_KEYS = setOf("allowInsecure", "ipsBlocked", "sendThrough", "targetStrategy")
     private val IPV4_REGEX = Regex("""^(\d{1,3}\.){3}\d{1,3}$""")
+    private val VALID_VMESS_CIPHERS = setOf("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero")
+    private val ALL_TRANSPORT_SETTINGS = setOf(
+        "rawSettings", "tcpSettings", "kcpSettings", "wsSettings",
+        "httpSettings", "quicSettings", "grpcSettings", "httpupgradeSettings",
+        "xhttpSettings", "splithttpSettings", "dsSettings"
+    )
 
     /**
      * Mutates and returns [outbound] ready for Xray-core v26.6+.
+     * Removes deprecated keys, nulls, and mismatched transport/security blocks.
      */
     fun sanitizeForXray26(outbound: JSONObject): JSONObject {
-        removeKeysRecursively(outbound, REMOVED_KEYS)
+        cleanNodeRecursively(outbound, REMOVED_KEYS)
         outbound.put("tag", "proxy")
 
-        // Normalize streamSettings so empty/invalid optional fields don't trip strict validation.
         outbound.optJSONObject("streamSettings")?.let { stream ->
-            val security = stream.optString("security", "").trim().lowercase(Locale.US)
-            if (security == "reality") {
-                stream.optJSONObject("realitySettings")?.let { reality ->
-                    if (reality.optString("fingerprint").isBlank()) {
-                        reality.put("fingerprint", "chrome")
-                    }
-                    reality.remove("allowInsecure")
+            val rawNet = stream.optString("network", "tcp").trim().lowercase(Locale.US)
+            val normalizedNet = when (rawNet) {
+                "raw" -> "tcp"
+                "websocket" -> "ws"
+                "splithttp" -> "xhttp"
+                "h2" -> "http"
+                "" -> "tcp"
+                else -> rawNet
+            }
+            stream.put("network", normalizedNet)
+
+            // Keep only the transport settings block that matches the active network.
+            val keepTransport = when (normalizedNet) {
+                "tcp" -> setOf("tcpSettings", "rawSettings")
+                "ws" -> setOf("wsSettings")
+                "grpc" -> setOf("grpcSettings")
+                "httpupgrade" -> setOf("httpupgradeSettings")
+                "xhttp" -> setOf("xhttpSettings", "splithttpSettings")
+                "http" -> setOf("httpSettings")
+                "kcp" -> setOf("kcpSettings")
+                "quic" -> setOf("quicSettings")
+                else -> emptySet()
+            }
+            for (key in ALL_TRANSPORT_SETTINGS) {
+                if (key !in keepTransport) {
+                    stream.remove(key)
                 }
-                // Remove stray tlsSettings when security is reality.
-                stream.remove("tlsSettings")
-            } else if (security == "tls") {
-                stream.optJSONObject("tlsSettings")?.let { tls ->
-                    tls.remove("allowInsecure")
-                    val alpn = tls.optJSONArray("alpn")
-                    if (alpn != null && alpn.length() == 0) {
-                        tls.remove("alpn")
+            }
+
+            val security = stream.optString("security", "none").trim().lowercase(Locale.US)
+            when (security) {
+                "reality" -> {
+                    stream.optJSONObject("realitySettings")?.let { reality ->
+                        if (reality.optString("fingerprint").isBlank()) {
+                            reality.put("fingerprint", "chrome")
+                        }
                     }
+                    stream.remove("tlsSettings")
+                }
+                "tls" -> {
+                    stream.optJSONObject("tlsSettings")?.let { tls ->
+                        val alpn = tls.optJSONArray("alpn")
+                        if (alpn != null && alpn.length() == 0) {
+                            tls.remove("alpn")
+                        }
+                    }
+                    stream.remove("realitySettings")
+                }
+                else -> {
+                    stream.remove("tlsSettings")
+                    stream.remove("realitySettings")
                 }
             }
         }
         return outbound
     }
 
-    private fun removeKeysRecursively(node: Any?, keysToRemove: Set<String>) {
+    private fun cleanNodeRecursively(node: Any?, keysToRemove: Set<String>) {
         when (node) {
             is JSONObject -> {
                 val keys = ArrayList<String>()
@@ -62,16 +99,17 @@ object XrayOutboundSanitizer {
                     keys.add(it.next())
                 }
                 for (key in keys) {
-                    if (key in keysToRemove) {
+                    val value = node.opt(key)
+                    if (key in keysToRemove || value == null || value === JSONObject.NULL) {
                         node.remove(key)
                     } else {
-                        removeKeysRecursively(node.opt(key), keysToRemove)
+                        cleanNodeRecursively(value, keysToRemove)
                     }
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
-                    removeKeysRecursively(node.opt(i), keysToRemove)
+                    cleanNodeRecursively(node.opt(i), keysToRemove)
                 }
             }
         }
@@ -169,8 +207,7 @@ object XrayOutboundSanitizer {
     }
 
     /**
-     * Fallback pure-Kotlin converter for share links when libXray's converter cannot parse a URI.
-     * Supports vless://, vmess://, trojan://, and ss://.
+     * Pure-Kotlin canonical Xray outbound builder for vless://, vmess://, trojan://, and ss://.
      */
     fun buildFallbackOutbound(rawUri: String): JSONObject? {
         val uri = rawUri.trim()
@@ -187,11 +224,17 @@ object XrayOutboundSanitizer {
 
     private fun buildVlessOutbound(uri: String): JSONObject? {
         val parsed = parseStandardUri(uri) ?: return null
+        val stream = buildStreamSettings(parsed.params, defaultSecurity = "none")
+        val net = stream.optString("network", "tcp")
+        val sec = stream.optString("security", "none")
+
         val user = JSONObject().apply {
             put("id", parsed.userInfo)
             put("encryption", parsed.params["encryption"]?.ifBlank { "none" } ?: "none")
             val flow = parsed.params["flow"].orEmpty().trim()
-            if (flow.isNotEmpty()) put("flow", flow)
+            if (flow.isNotEmpty() && net == "tcp" && (sec == "tls" || sec == "reality")) {
+                put("flow", flow)
+            }
         }
         val vnext = JSONObject().apply {
             put("address", parsed.host)
@@ -202,7 +245,7 @@ object XrayOutboundSanitizer {
             put("tag", "proxy")
             put("protocol", "vless")
             put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
-            put("streamSettings", buildStreamSettings(parsed.params, defaultSecurity = "none"))
+            put("streamSettings", stream)
         }
     }
 
@@ -231,10 +274,11 @@ object XrayOutboundSanitizer {
         if (host.isEmpty() || port !in 1..65535 || id.isEmpty()) return null
 
         val alterId = obj.optString("aid").trim().toIntOrNull() ?: obj.optInt("aid", 0)
-        val cipher = obj.optString("scy").ifBlank { "auto" }
+        val rawCipher = obj.optString("scy").trim().lowercase(Locale.US)
+        val cipher = if (rawCipher in VALID_VMESS_CIPHERS) rawCipher else "auto"
         val user = JSONObject().apply {
             put("id", id)
-            put("alterId", alterId)
+            put("alterId", alterId.coerceAtLeast(0))
             put("security", cipher)
         }
         val vnext = JSONObject().apply {
@@ -266,7 +310,11 @@ object XrayOutboundSanitizer {
         val (credentials, hostPort) = if ('@' in body) {
             val left = body.substringBeforeLast('@')
             val right = body.substringAfterLast('@')
-            val decodedLeft = Base64Codec.decodeToString(left) ?: safeUrlDecode(left)
+            val decodedLeft = if (':' in left) {
+                safeUrlDecode(left)
+            } else {
+                Base64Codec.decodeToString(left) ?: safeUrlDecode(left)
+            }
             decodedLeft to right
         } else {
             val decoded = Base64Codec.decodeToString(body) ?: return null

@@ -26,11 +26,28 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Download official Xray-core (Windows x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path xray_bin | Out-Null
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/XTLS/Xray-core/releases/latest" -Headers @{ "User-Agent" = "ConfigYab-CI" }
+          $asset = $release.assets | Where-Object { $_.name -eq "Xray-windows-64.zip" } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not find Xray-windows-64.zip in latest XTLS/Xray-core release"
+          }
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile xray_bin/xray.zip
+          Expand-Archive -Path xray_bin/xray.zip -DestinationPath xray_bin -Force
+          if (-not (Test-Path "xray_bin/xray.exe")) {
+            throw "xray.exe missing after extraction"
+          }
+          Write-Host "Bundling Xray-core $($release.tag_name)"
+
       - name: Install PyInstaller
         run: pip install pyinstaller
 
-      - name: Build ConfigYab.exe
-        run: pyinstaller --onefile --windowed --name ConfigYab windows/config_yab_win.py
+      - name: Build ConfigYab.exe (with bundled xray.exe)
+        run: pyinstaller --onefile --windowed --name ConfigYab --add-binary "xray_bin/xray.exe;." windows/config_yab_win.py
 
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4

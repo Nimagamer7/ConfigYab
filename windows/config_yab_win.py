@@ -1,9 +1,16 @@
 import base64
+import collections
 import hashlib
+import http.client
 import json
 import os
 import re
+import shutil
 import socket
+import ssl
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -15,10 +22,24 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 
 # ---------------------------------------------------------------------------
 # Config Yab - Windows Desktop Edition (Obsidian Cyber-Minimalism)
-# Standalone pure-stdlib Python GUI (tkinter) - compiles cleanly to .exe via PyInstaller
+# Standalone pure-stdlib Python GUI (tkinter) with embedded/external Xray-core
+# Real Delay testing - compiles cleanly to a single .exe via PyInstaller
 # ---------------------------------------------------------------------------
 
-SUBS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configyab_subs.json")
+SUBS_FILE = os.path.join(
+    os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__)),
+    "configyab_subs.json",
+)
+
+DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
+PRESET_TEST_URLS = [
+    ("gstatic 204", "https://www.gstatic.com/generate_204"),
+    ("Cloudflare 204", "https://cp.cloudflare.com/generate_204"),
+    ("Google 204", "https://www.google.com/generate_204"),
+]
+
+VALID_VMESS_CIPHERS = {"auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"}
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 DEFAULT_FEEDS = [
     {
@@ -136,6 +157,31 @@ def make_fp(proto: str, host: str, port: int, cred: str, sec: str, net: str) -> 
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
 
 
+def find_xray_binary(custom_path: str = ""):
+    candidates = []
+    if custom_path:
+        candidates.append(custom_path)
+    exe_name = "xray.exe" if os.name == "nt" else "xray"
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", "")
+        if meipass:
+            candidates.append(os.path.join(meipass, exe_name))
+        candidates.append(os.path.join(os.path.dirname(sys.executable), exe_name))
+        candidates.append(os.path.join(os.path.dirname(sys.executable), "xray", exe_name))
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(script_dir, exe_name))
+    candidates.append(os.path.join(script_dir, "xray", exe_name))
+    candidates.append(os.path.join(script_dir, "xray_bin", exe_name))
+    which_hit = shutil.which("xray") or shutil.which(exe_name)
+    if which_hit:
+        candidates.append(which_hit)
+
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
 def parse_single_uri(raw_uri: str, source_name: str = ""):
     uri = raw_uri.strip()
     if "://" not in uri:
@@ -182,6 +228,7 @@ def parse_single_uri(raw_uri: str, source_name: str = ""):
             "country": detect_country(name, host),
             "source": source_name,
             "ping": None,
+            "ping_mode": "",
             "fp": fp,
         }
 
@@ -190,7 +237,7 @@ def parse_single_uri(raw_uri: str, source_name: str = ""):
         body = before_frag.split("?", 1)[0]
         if "@" in body:
             left, right = body.rsplit("@", 1)
-            creds = b64_decode_safe(left) or left
+            creds = urllib.parse.unquote(left) if ":" in left else (b64_decode_safe(left) or urllib.parse.unquote(left))
         else:
             decoded = b64_decode_safe(body)
             if not decoded or "@" not in decoded:
@@ -217,6 +264,7 @@ def parse_single_uri(raw_uri: str, source_name: str = ""):
             "country": detect_country(name, host),
             "source": source_name,
             "ping": None,
+            "ping_mode": "",
             "fp": fp,
         }
 
@@ -250,8 +298,378 @@ def parse_single_uri(raw_uri: str, source_name: str = ""):
         "country": detect_country(name, host),
         "source": source_name,
         "ping": None,
+        "ping_mode": "",
         "fp": fp,
     }
+
+
+def _build_stream_settings(params: dict, default_security: str = "none") -> dict:
+    raw_net = (params.get("type") or "tcp").strip().lower()
+    net_map = {
+        "raw": "tcp",
+        "tcp": "tcp",
+        "ws": "ws",
+        "websocket": "ws",
+        "grpc": "grpc",
+        "httpupgrade": "httpupgrade",
+        "xhttp": "xhttp",
+        "splithttp": "xhttp",
+        "h2": "http",
+        "http": "http",
+    }
+    network = net_map.get(raw_net, "tcp")
+    security = (params.get("security") or default_security).strip().lower() or default_security
+    if security not in ("none", "tls", "reality"):
+        security = default_security
+
+    stream = {"network": network, "security": security}
+    sni = (params.get("sni") or params.get("peer") or "").strip()
+    fp = (params.get("fp") or "").strip()
+
+    if security == "tls":
+        tls = {}
+        if sni:
+            tls["serverName"] = sni
+        if fp:
+            tls["fingerprint"] = fp
+        alpn_raw = (params.get("alpn") or "").strip()
+        if alpn_raw:
+            alpn_list = [x.strip() for x in alpn_raw.split(",") if x.strip()]
+            if alpn_list:
+                tls["alpn"] = alpn_list
+        # Never emit allowInsecure (removed in Xray-core v26.6+).
+        stream["tlsSettings"] = tls
+    elif security == "reality":
+        reality = {"fingerprint": fp or "chrome"}
+        if sni:
+            reality["serverName"] = sni
+        if params.get("pbk"):
+            reality["publicKey"] = params["pbk"].strip()
+        if "sid" in params:
+            reality["shortId"] = params["sid"].strip()
+        if params.get("spx"):
+            reality["spiderX"] = params["spx"].strip()
+        stream["realitySettings"] = reality
+
+    host_hdr = (params.get("host") or "").strip()
+    path = (params.get("path") or "").strip()
+    if network == "ws":
+        ws = {}
+        if path:
+            ws["path"] = path
+        if host_hdr:
+            ws["headers"] = {"Host": host_hdr}
+        stream["wsSettings"] = ws
+    elif network == "grpc":
+        grpc = {}
+        svc = (params.get("servicename") or path).strip()
+        if svc:
+            grpc["serviceName"] = svc
+        if (params.get("mode") or "").lower() == "multi":
+            grpc["multiMode"] = True
+        if params.get("authority"):
+            grpc["authority"] = params["authority"].strip()
+        stream["grpcSettings"] = grpc
+    elif network == "httpupgrade":
+        hu = {}
+        if path:
+            hu["path"] = path
+        if host_hdr:
+            hu["host"] = host_hdr
+        stream["httpupgradeSettings"] = hu
+    elif network == "xhttp":
+        xhttp = {}
+        if path:
+            xhttp["path"] = path
+        if host_hdr:
+            xhttp["host"] = host_hdr
+        if params.get("mode"):
+            xhttp["mode"] = params["mode"].strip()
+        stream["xhttpSettings"] = xhttp
+    elif network == "http":
+        h2 = {}
+        if path:
+            h2["path"] = path
+        if host_hdr:
+            hosts = [x.strip() for x in host_hdr.split(",") if x.strip()]
+            if hosts:
+                h2["host"] = hosts
+        stream["httpSettings"] = h2
+
+    return stream
+
+
+def _parse_standard_uri_parts(uri: str):
+    if "://" not in uri:
+        return None
+    rest = uri.split("://", 1)[1]
+    before_frag = rest.split("#", 1)[0]
+    before_q, _, query = before_frag.partition("?")
+    authority = before_q.split("/", 1)[0]
+    if "@" not in authority:
+        return None
+    user_info_raw, hp_raw = authority.rsplit("@", 1)
+    user_info = urllib.parse.unquote(user_info_raw.replace("+", "%2B"))
+    hp = parse_host_port(hp_raw)
+    if not user_info or not hp:
+        return None
+    host, port = hp
+    if not host or not (1 <= port <= 65535):
+        return None
+    params = {}
+    for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True):
+        params[k.lower()] = v
+    return user_info, host, port, params
+
+
+def build_xray_outbound(raw_uri: str):
+    """Builds a clean, canonical Xray-core v26+ outbound dict (no nulls, no allowInsecure)."""
+    uri = raw_uri.strip()
+    if "://" not in uri:
+        return None, "invalid link"
+    scheme = uri.split("://", 1)[0].lower()
+
+    if scheme == "vless":
+        parts = _parse_standard_uri_parts(uri)
+        if not parts:
+            return None, "invalid vless link"
+        uid, host, port, params = parts
+        stream = _build_stream_settings(params, default_security="none")
+        user = {
+            "id": uid,
+            "encryption": (params.get("encryption") or "none").strip() or "none",
+        }
+        flow = (params.get("flow") or "").strip()
+        if flow and stream["network"] == "tcp" and stream["security"] in ("tls", "reality"):
+            user["flow"] = flow
+        return {
+            "tag": "proxy",
+            "protocol": "vless",
+            "settings": {"vnext": [{"address": host, "port": port, "users": [user]}]},
+            "streamSettings": stream,
+        }, None
+
+    if scheme == "trojan":
+        parts = _parse_standard_uri_parts(uri)
+        if not parts:
+            return None, "invalid trojan link"
+        password, host, port, params = parts
+        stream = _build_stream_settings(params, default_security="tls")
+        return {
+            "tag": "proxy",
+            "protocol": "trojan",
+            "settings": {"servers": [{"address": host, "port": port, "password": password}]},
+            "streamSettings": stream,
+        }, None
+
+    if scheme == "vmess":
+        payload = uri.split("://", 1)[1].split("#", 1)[0].strip()
+        decoded = b64_decode_safe(payload)
+        if not decoded:
+            return None, "invalid vmess base64"
+        try:
+            obj = json.loads(decoded)
+        except Exception:
+            return None, "invalid vmess json"
+        host = str(obj.get("add", "")).strip()
+        uid = str(obj.get("id", "")).strip()
+        try:
+            port = int(str(obj.get("port", "")).strip())
+        except Exception:
+            return None, "invalid vmess port"
+        if not host or not uid or not (1 <= port <= 65535):
+            return None, "incomplete vmess fields"
+        try:
+            aid = max(0, int(str(obj.get("aid", 0)).strip() or 0))
+        except Exception:
+            aid = 0
+        raw_cipher = str(obj.get("scy", "")).strip().lower()
+        cipher = raw_cipher if raw_cipher in VALID_VMESS_CIPHERS else "auto"
+        params = {
+            "type": str(obj.get("net") or "tcp"),
+            "security": "tls" if str(obj.get("tls", "")).lower() == "tls" else "none",
+            "sni": str(obj.get("sni") or obj.get("host") or ""),
+            "host": str(obj.get("host") or ""),
+            "path": str(obj.get("path") or ""),
+            "fp": str(obj.get("fp") or ""),
+            "alpn": str(obj.get("alpn") or ""),
+            "headertype": str(obj.get("type") or ""),
+            "servicename": str(obj.get("path") or ""),
+        }
+        return {
+            "tag": "proxy",
+            "protocol": "vmess",
+            "settings": {"vnext": [{"address": host, "port": port, "users": [{"id": uid, "alterId": aid, "security": cipher}]}]},
+            "streamSettings": _build_stream_settings(params, default_security="none"),
+        }, None
+
+    if scheme == "ss":
+        body = uri.split("://", 1)[1].split("#", 1)[0].split("?", 1)[0]
+        if "@" in body:
+            left, right = body.rsplit("@", 1)
+            creds = urllib.parse.unquote(left) if ":" in left else (b64_decode_safe(left) or urllib.parse.unquote(left))
+        else:
+            decoded = b64_decode_safe(body)
+            if not decoded or "@" not in decoded:
+                return None, "invalid ss link"
+            creds, right = decoded.rsplit("@", 1)
+        if ":" not in creds:
+            return None, "invalid ss credentials"
+        method, password = creds.split(":", 1)
+        hp = parse_host_port(right)
+        if not hp or not method.strip():
+            return None, "invalid ss host/port"
+        host, port = hp
+        if not (1 <= port <= 65535):
+            return None, "invalid ss port"
+        return {
+            "tag": "proxy",
+            "protocol": "shadowsocks",
+            "settings": {"servers": [{"address": host, "port": port, "method": method.strip(), "password": password}]},
+        }, None
+
+    if scheme == "tuic":
+        return None, "TUIC not supported by Xray-core"
+    return None, f"unsupported protocol ({scheme})"
+
+
+def allocate_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def real_delay_ping(
+    raw_uri: str,
+    xray_bin: str,
+    test_url: str = DEFAULT_TEST_URL,
+    timeout_s: float = 5.0,
+    cancel_event: threading.Event = None,
+):
+    """
+    Measures real end-to-end HTTPS delay through [raw_uri] using an isolated Xray-core
+    subprocess and a local HTTP CONNECT tunnel (remote DNS resolution via the proxy).
+    Returns (delay_ms, error_reason). delay_ms == -1 indicates failure/timeout.
+    """
+    if cancel_event and cancel_event.is_set():
+        return -1, "cancelled"
+
+    outbound, err = build_xray_outbound(raw_uri)
+    if outbound is None:
+        return -1, err or "convert failed"
+
+    parsed = urllib.parse.urlparse(test_url.strip() or DEFAULT_TEST_URL)
+    target_host = parsed.hostname or "www.gstatic.com"
+    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    target_path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    is_https = parsed.scheme.lower() == "https"
+
+    local_port = allocate_free_port()
+    config = {
+        "log": {"loglevel": "none"},
+        "inbounds": [
+            {
+                "tag": "http-in",
+                "protocol": "http",
+                "listen": "127.0.0.1",
+                "port": local_port,
+            }
+        ],
+        "outbounds": [
+            outbound,
+            {"tag": "direct", "protocol": "freedom"},
+        ],
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [
+                {"type": "field", "inboundTag": ["http-in"], "outboundTag": "proxy"},
+            ],
+        },
+    }
+
+    tmp_path = None
+    proc = None
+    conn = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix="configyab_xray_", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f)
+
+        proc = subprocess.Popen(
+            [xray_bin, "run", "-c", tmp_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=CREATE_NO_WINDOW,
+        )
+
+        # Wait briefly for Xray's loopback HTTP inbound to bind.
+        deadline = time.monotonic() + 2.5
+        ready = False
+        while time.monotonic() < deadline:
+            if cancel_event and cancel_event.is_set():
+                return -1, "cancelled"
+            if proc.poll() is not None:
+                stderr_txt = ""
+                try:
+                    stderr_txt = proc.stderr.read().decode("utf-8", errors="replace").strip().replace("\n", " ")
+                except Exception:
+                    pass
+                return -1, (stderr_txt[:100] if stderr_txt else "xray exited")
+            try:
+                with socket.create_connection(("127.0.0.1", local_port), timeout=0.15):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.03)
+
+        if not ready:
+            return -1, "xray startup timeout"
+
+        if cancel_event and cancel_event.is_set():
+            return -1, "cancelled"
+
+        start = time.perf_counter()
+        if is_https:
+            ctx = ssl.create_default_context()
+            conn = http.client.HTTPSConnection("127.0.0.1", local_port, timeout=timeout_s, context=ctx)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1", local_port, timeout=timeout_s)
+        conn.set_tunnel(target_host, target_port)
+        conn.request("GET", target_path, headers={"Connection": "close", "Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"})
+        resp = conn.getresponse()
+        elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
+        code = resp.status
+        resp.read()
+        if 200 <= code < 300 or code in (301, 302):
+            return elapsed_ms, None
+        return -1, f"HTTP {code}"
+    except (socket.timeout, TimeoutError):
+        return -1, "timeout"
+    except ssl.SSLError:
+        return -1, "TLS/handshake error"
+    except Exception as exc:
+        msg = str(exc).strip()
+        return -1, (msg[:80] if msg else "connection failed")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
 
 
 def parse_subscription_body(body: str, source_name: str = "", max_count: int = 180):
@@ -294,7 +712,7 @@ def tcp_ping(host: str, port: int, timeout_s: float = 2.5) -> int:
 def fetch_url(url: str):
     req = urllib.request.Request(
         url.strip(),
-        headers={"User-Agent": "ConfigYab-Windows/1.0 (v2rayN compatible)"},
+        headers={"User-Agent": "ConfigYab-Windows/1.1 (v2rayN compatible)"},
     )
     with urllib.request.urlopen(req, timeout=18) as resp:
         data = resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
@@ -306,8 +724,8 @@ class ConfigYabApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Config Yab - Windows")
-        self.geometry("1080x700")
-        self.minsize(860, 560)
+        self.geometry("1120x720")
+        self.minsize(900, 580)
         self.configure(bg=BG_VOID)
 
         self.subs = self._load_subs()
@@ -315,10 +733,16 @@ class ConfigYabApp(tk.Tk):
         self.configs_by_fp = {}
         self.filtered = []
         self.is_busy = False
+        self.cancel_event = threading.Event()
+        self.xray_path = find_xray_binary()
 
         self.protocol_var = tk.StringVar(value="ALL")
         self.search_var = tk.StringVar(value="")
-        self.status_var = tk.StringVar(value="Ready - click Fetch Configs to update from active sources.")
+        self.mode_var = tk.StringVar(value="REAL" if self.xray_path else "TCP")
+        self.test_url_var = tk.StringVar(value=DEFAULT_TEST_URL)
+        self.status_var = tk.StringVar(
+            value="Ready (Xray-core detected)" if self.xray_path else "Ready (TCP mode - xray.exe not found; click Locate xray.exe for Real Delay)"
+        )
 
         self._configure_styles()
         self._build_ui()
@@ -418,29 +842,42 @@ class ConfigYabApp(tk.Tk):
         toolbar.pack(fill="x", pady=8)
 
         self._btn(toolbar, "Fetch Configs", self.start_fetch_all, CYAN, BG_VOID).pack(side="left", padx=(0, 6))
-        self._btn(toolbar, "TCP Ping All", self.start_ping_all, EMERALD, BG_VOID).pack(side="left", padx=6)
+        self._btn(toolbar, "Test All", self.start_ping_all, EMERALD, BG_VOID).pack(side="left", padx=6)
+        self._btn(toolbar, "Test Selected", self.test_selected_config, BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=6)
+        self._btn(toolbar, "Stop", self.stop_operation, ROSE, BG_VOID).pack(side="left", padx=6)
         self._btn(toolbar, "Copy Selected", self.copy_selected_config, BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=6)
-        self._btn(toolbar, "Copy Working (Base64)", lambda: self.export_working(as_base64=True), BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=6)
+        self._btn(toolbar, "Copy Working (B64)", lambda: self.export_working(as_base64=True), BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=6)
         self._btn(toolbar, "Save .txt", self.save_working_file, BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=6)
 
         filter_bar = tk.Frame(self.tab_discover, bg=BG_VOID)
         filter_bar.pack(fill="x", pady=(0, 8))
+
+        tk.Label(filter_bar, text="Mode:", bg=BG_VOID, fg=FG_MUTED, font=("Segoe UI", 9)).pack(side="left")
+        mode_combo = ttk.Combobox(filter_bar, textvariable=self.mode_var, values=["REAL", "TCP"], state="readonly", width=7)
+        mode_combo.pack(side="left", padx=(6, 12))
+
         tk.Label(filter_bar, text="Protocol:", bg=BG_VOID, fg=FG_MUTED, font=("Segoe UI", 9)).pack(side="left")
-        combo = ttk.Combobox(filter_bar, textvariable=self.protocol_var, values=["ALL", "VLESS", "VMESS", "TROJAN", "SS", "HY2", "TUIC"], state="readonly", width=10)
-        combo.pack(side="left", padx=(6, 16))
+        combo = ttk.Combobox(filter_bar, textvariable=self.protocol_var, values=["ALL", "VLESS", "VMESS", "TROJAN", "SS", "HY2", "TUIC"], state="readonly", width=9)
+        combo.pack(side="left", padx=(6, 12))
         combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_configs_tree())
 
         tk.Label(filter_bar, text="Search:", bg=BG_VOID, fg=FG_MUTED, font=("Segoe UI", 9)).pack(side="left")
-        entry = tk.Entry(filter_bar, textvariable=self.search_var, bg=BG_ELEVATED, fg=FG_PRIMARY, insertbackground=CYAN, relief="flat", width=34, font=("Segoe UI", 9))
-        entry.pack(side="left", padx=6, ipady=4)
+        entry = tk.Entry(filter_bar, textvariable=self.search_var, bg=BG_ELEVATED, fg=FG_PRIMARY, insertbackground=CYAN, relief="flat", width=26, font=("Segoe UI", 9))
+        entry.pack(side="left", padx=(6, 12), ipady=4)
         self.search_var.trace_add("write", lambda *_: self._refresh_configs_tree())
+
+        tk.Label(filter_bar, text="Test URL:", bg=BG_VOID, fg=FG_MUTED, font=("Segoe UI", 9)).pack(side="left")
+        url_combo = ttk.Combobox(filter_bar, textvariable=self.test_url_var, values=[u for _, u in PRESET_TEST_URLS], width=30)
+        url_combo.pack(side="left", padx=(6, 8))
+
+        self._btn(filter_bar, "Locate xray.exe", self.locate_xray_binary, BG_ELEVATED, FG_PRIMARY).pack(side="right")
 
         cols = ("ping", "proto", "country", "name", "host", "sec", "net", "source")
         frame = tk.Frame(self.tab_discover, bg=BG_VOID)
         frame.pack(fill="both", expand=True)
 
         self.config_tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse")
-        widths = {"ping": 80, "proto": 75, "country": 65, "name": 260, "host": 210, "sec": 85, "net": 70, "source": 170}
+        widths = {"ping": 90, "proto": 75, "country": 65, "name": 250, "host": 210, "sec": 85, "net": 70, "source": 170}
         titles = {"ping": "Ping", "proto": "Protocol", "country": "Region", "name": "Name", "host": "Host:Port", "sec": "Security", "net": "Net", "source": "Source"}
         for c in cols:
             self.config_tree.heading(c, text=titles[c])
@@ -501,6 +938,21 @@ class ConfigYabApp(tk.Tk):
         self._btn(bar, "Extract & Add Configs", self.extract_from_box, CYAN, BG_VOID).pack(side="left")
         self._btn(bar, "Clear", lambda: self.extract_box.delete("1.0", "end"), BG_ELEVATED, FG_PRIMARY).pack(side="left", padx=8)
 
+    def locate_xray_binary(self):
+        path = filedialog.askopenfilename(
+            title="Select xray.exe",
+            filetypes=[("Xray executable", "xray.exe xray"), ("All files", "*.*")],
+        )
+        if path and os.path.isfile(path):
+            self.xray_path = path
+            self.mode_var.set("REAL")
+            self.status_var.set(f"Xray-core ready: {os.path.basename(path)}")
+
+    def stop_operation(self):
+        if self.is_busy:
+            self.cancel_event.set()
+            self.status_var.set("Stopping...")
+
     def _refresh_subs_tree(self):
         self.sub_tree.delete(*self.sub_tree.get_children())
         for idx, sub in enumerate(self.subs):
@@ -532,7 +984,7 @@ class ConfigYabApp(tk.Tk):
             p = c["ping"]
             if p is not None and p >= 0:
                 return (0, p)
-            if p is None:
+            if p is not None and p < 0:
                 return (1, 999999)
             return (2, 999999)
 
@@ -542,13 +994,16 @@ class ConfigYabApp(tk.Tk):
         self.config_tree.delete(*self.config_tree.get_children())
         for cfg in filtered:
             p = cfg["ping"]
+            is_real = cfg.get("ping_mode") == "REAL"
+            good_limit = 700 if is_real else 250
+            medium_limit = 1600 if is_real else 600
             if p is None:
                 ping_txt, tag = "untested", ""
             elif p < 0:
                 ping_txt, tag = "timeout", "bad"
-            elif p <= 250:
+            elif p <= good_limit:
                 ping_txt, tag = f"{p} ms", "good"
-            elif p <= 600:
+            elif p <= medium_limit:
                 ping_txt, tag = f"{p} ms", "medium"
             else:
                 ping_txt, tag = f"{p} ms", "bad"
@@ -623,11 +1078,14 @@ class ConfigYabApp(tk.Tk):
             messagebox.showinfo("Config Yab", "No enabled subscriptions found.")
             return
         self.is_busy = True
+        self.cancel_event.clear()
         self.status_var.set(f"Fetching {len(enabled)} active subscription sources...")
 
         def worker():
             added_total = 0
             for sub in enabled:
+                if self.cancel_event.is_set():
+                    break
                 try:
                     body, _ = fetch_url(sub["url"])
                     parsed = parse_subscription_body(body, source_name=sub["name"], max_count=160)
@@ -645,33 +1103,158 @@ class ConfigYabApp(tk.Tk):
 
             self._save_subs()
             self.is_busy = False
-            self.after(0, lambda: self.status_var.set(f"Done - {added_total} new configs added (total {len(self.configs)})."))
+            msg = f"Stopped - {added_total} added." if self.cancel_event.is_set() else f"Done - {added_total} new configs added (total {len(self.configs)})."
+            self.after(0, lambda m=msg: self.status_var.set(m))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def test_selected_config(self):
+        if self.is_busy:
+            return
+        sel = self.config_tree.selection()
+        if not sel:
+            return
+        cfg = self.configs_by_fp.get(sel[0])
+        if not cfg:
+            return
+        mode = self.mode_var.get()
+        if mode == "REAL" and not self.xray_path:
+            self.xray_path = find_xray_binary()
+            if not self.xray_path:
+                messagebox.showinfo("Xray-core Required", "xray.exe was not found. Click 'Locate xray.exe' or switch Mode to TCP.")
+                return
+        self.is_busy = True
+        self.cancel_event.clear()
+        test_url = self.test_url_var.get().strip() or DEFAULT_TEST_URL
+        self.status_var.set(f"Testing {cfg['name']}...")
+
+        def worker():
+            err = None
+            if mode == "REAL":
+                ms, err = real_delay_ping(cfg["raw"], self.xray_path, test_url=test_url, timeout_s=5.0, cancel_event=self.cancel_event)
+            else:
+                ms = tcp_ping(cfg["host"], cfg["port"], 2.5)
+            cfg["ping"] = ms
+            cfg["ping_mode"] = mode
+            self.is_busy = False
+            self.after(0, self._refresh_configs_tree)
+            msg = f"{cfg['name']}: {ms} ms" if ms >= 0 else f"{cfg['name']}: timeout" + (f" ({err})" if err else "")
+            self.after(0, lambda m=msg: self.status_var.set(m))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def start_ping_all(self):
         if self.is_busy or not self.filtered:
             return
-        targets = list(self.filtered[:180])
+        mode = self.mode_var.get()
+        if mode == "REAL" and not self.xray_path:
+            self.xray_path = find_xray_binary()
+            if not self.xray_path:
+                messagebox.showinfo("Xray-core Required", "xray.exe was not found. Click 'Locate xray.exe' or switch Mode to TCP.")
+                return
+
+        # Test ALL visible configs (no limit), prioritizing untested configs first.
+        untested = [c for c in self.filtered if c["ping"] is None]
+        already = [c for c in self.filtered if c["ping"] is not None]
+        targets = untested + already
+
         self.is_busy = True
-        self.status_var.set(f"Running real TCP ping on {len(targets)} configs...")
+        self.cancel_event.clear()
+        test_url = self.test_url_var.get().strip() or DEFAULT_TEST_URL
+        total = len(targets)
+        self.status_var.set(f"Testing all {total} configs ({'Real Delay' if mode == 'REAL' else 'TCP'})...")
 
         def worker():
             done = 0
-            with ThreadPoolExecutor(max_workers=16) as pool:
-                future_map = {pool.submit(tcp_ping, c["host"], c["port"], 2.5): c for c in targets}
-                for fut in as_completed(future_map):
-                    cfg = future_map[fut]
-                    try:
-                        cfg["ping"] = fut.result()
-                    except Exception:
-                        cfg["ping"] = -1
-                    done += 1
-                    if done % 5 == 0 or done == len(targets):
-                        self.after(0, self._refresh_configs_tree)
-                        self.after(0, lambda d=done: self.status_var.set(f"Testing TCP ping: {d}/{len(targets)}"))
+            healthy = 0
+            errors = collections.Counter()
+
+            if mode == "TCP":
+                with ThreadPoolExecutor(max_workers=16) as pool:
+                    future_map = {pool.submit(tcp_ping, c["host"], c["port"], 2.5): c for c in targets}
+                    for fut in as_completed(future_map):
+                        if self.cancel_event.is_set():
+                            break
+                        cfg = future_map[fut]
+                        try:
+                            ms = fut.result()
+                        except Exception:
+                            ms = -1
+                        cfg["ping"] = ms
+                        cfg["ping_mode"] = "TCP"
+                        if ms >= 0:
+                            healthy += 1
+                        done += 1
+                        if done % 5 == 0 or done == total:
+                            self.after(0, self._refresh_configs_tree)
+                            self.after(0, lambda d=done: self.status_var.set(f"Testing TCP: {d}/{total} (healthy: {healthy})"))
+            else:
+                # Stage 1: Fast parallel TCP pre-filter to skip dead ports instantly.
+                alive = []
+                with ThreadPoolExecutor(max_workers=16) as pool:
+                    future_map = {pool.submit(tcp_ping, c["host"], c["port"], 2.2): c for c in targets}
+                    for fut in as_completed(future_map):
+                        if self.cancel_event.is_set():
+                            break
+                        cfg = future_map[fut]
+                        try:
+                            tcp_ms = fut.result()
+                        except Exception:
+                            tcp_ms = -1
+                        if tcp_ms < 0:
+                            cfg["ping"] = -1
+                            cfg["ping_mode"] = "REAL"
+                            errors["TCP unreachable"] += 1
+                            done += 1
+                            if done % 5 == 0 or done == total:
+                                self.after(0, self._refresh_configs_tree)
+                                self.after(0, lambda d=done: self.status_var.set(f"Testing: {d}/{total} (healthy: {healthy})"))
+                        else:
+                            alive.append(cfg)
+
+                # Stage 2: Parallel Xray-core Real Delay probes on every TCP-reachable config.
+                if alive and not self.cancel_event.is_set():
+                    with ThreadPoolExecutor(max_workers=6) as pool:
+                        future_map = {
+                            pool.submit(
+                                real_delay_ping,
+                                c["raw"],
+                                self.xray_path,
+                                test_url,
+                                5.0,
+                                self.cancel_event,
+                            ): c
+                            for c in alive
+                        }
+                        for fut in as_completed(future_map):
+                            if self.cancel_event.is_set():
+                                break
+                            cfg = future_map[fut]
+                            try:
+                                ms, err = fut.result()
+                            except Exception as exc:
+                                ms, err = -1, str(exc)[:60]
+                            cfg["ping"] = ms
+                            cfg["ping_mode"] = "REAL"
+                            if ms >= 0:
+                                healthy += 1
+                            elif err and err != "cancelled":
+                                errors[err] += 1
+                            done += 1
+                            if done % 2 == 0 or done == total:
+                                self.after(0, self._refresh_configs_tree)
+                                self.after(0, lambda d=done, h=healthy: self.status_var.set(f"Testing: {d}/{total} (healthy: {h})"))
+
             self.is_busy = False
-            self.after(0, lambda: self.status_var.set(f"TCP ping completed for {len(targets)} configs."))
+            self.after(0, self._refresh_configs_tree)
+            if self.cancel_event.is_set():
+                final_msg = f"Stopped at {done}/{total} ({healthy} healthy)."
+            elif healthy > 0:
+                final_msg = f"Done: {healthy} healthy out of {done} tested."
+            else:
+                top_err = errors.most_common(1)[0][0] if errors else "timeout"
+                final_msg = f"Done: 0 healthy out of {done} tested (top issue: {top_err})."
+            self.after(0, lambda m=final_msg: self.status_var.set(m))
 
         threading.Thread(target=worker, daemon=True).start()
 

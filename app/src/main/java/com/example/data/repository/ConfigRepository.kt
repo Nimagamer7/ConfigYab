@@ -6,6 +6,8 @@ import com.example.data.model.BuiltInFeeds
 import com.example.data.model.PingMode
 import com.example.data.model.ProxyConfigEntity
 import com.example.data.model.SubscriptionEntity
+import com.example.data.network.BatchPingSummary
+import com.example.data.network.RealDelayResult
 import com.example.data.network.RealDelayTester
 import com.example.data.network.SubscriptionFetcher
 import com.example.data.network.TcpPingTester
@@ -184,19 +186,20 @@ class ConfigRepository(
         timeoutMs: Int,
         mode: PingMode = PingMode.TCP,
         testUrl: String = RealDelayTester.DEFAULT_TEST_URL
-    ): Int {
+    ): RealDelayResult {
         val effectiveMode = if (mode == PingMode.REAL_DELAY && realDelayTester != null) {
             PingMode.REAL_DELAY
         } else {
             PingMode.TCP
         }
-        val ms = if (effectiveMode == PingMode.REAL_DELAY) {
+        val result = if (effectiveMode == PingMode.REAL_DELAY) {
             realDelayTester!!.testSingle(config, timeoutMs, testUrl)
         } else {
-            pingTester.pingSingle(config.host, config.port, timeoutMs)
+            val ms = pingTester.pingSingle(config.host, config.port, timeoutMs)
+            RealDelayResult(ms, if (ms < 0) "تایم‌اوت TCP" else null)
         }
-        configDao.updatePing(config.id, ms, System.currentTimeMillis(), effectiveMode.storageKey)
-        return ms
+        configDao.updatePing(config.id, result.delayMs, System.currentTimeMillis(), effectiveMode.storageKey)
+        return result
     }
 
     suspend fun pingAll(
@@ -205,31 +208,43 @@ class ConfigRepository(
         mode: PingMode = PingMode.TCP,
         testUrl: String = RealDelayTester.DEFAULT_TEST_URL,
         onProgress: (completed: Int, total: Int) -> Unit
-    ) {
+    ): BatchPingSummary {
         val effectiveMode = if (mode == PingMode.REAL_DELAY && realDelayTester != null) {
             PingMode.REAL_DELAY
         } else {
             PingMode.TCP
         }
-        if (effectiveMode == PingMode.REAL_DELAY) {
+        return if (effectiveMode == PingMode.REAL_DELAY) {
             realDelayTester!!.testBatch(
                 configs = configs,
                 timeoutMs = timeoutMs,
                 testUrl = testUrl,
                 tcpPreFilter = pingTester
-            ) { configId, pingMs, completed, total ->
-                configDao.updatePing(configId, pingMs, System.currentTimeMillis(), effectiveMode.storageKey)
+            ) { configId, result, completed, total ->
+                configDao.updatePing(configId, result.delayMs, System.currentTimeMillis(), effectiveMode.storageKey)
                 onProgress(completed, total)
             }
         } else {
+            var healthy = 0
+            var failed = 0
+            val lock = Any()
             pingTester.pingBatch(
                 configs = configs,
                 timeoutMs = timeoutMs,
                 concurrency = 12
             ) { configId, pingMs, completed, total ->
+                synchronized(lock) {
+                    if (pingMs >= 0) healthy++ else failed++
+                }
                 configDao.updatePing(configId, pingMs, System.currentTimeMillis(), effectiveMode.storageKey)
                 onProgress(completed, total)
             }
+            BatchPingSummary(
+                testedCount = configs.size,
+                healthyCount = healthy,
+                failedCount = failed,
+                topError = if (healthy == 0 && failed > 0) "تایم‌اوت TCP" else null
+            )
         }
     }
 

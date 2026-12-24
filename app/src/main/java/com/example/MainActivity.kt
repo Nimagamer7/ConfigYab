@@ -109,6 +109,7 @@ private fun ConfigYabApp(
     val selectedForDetail by viewModel.selectedConfigForDetail.collectAsStateWithLifecycle()
     val selectedForQr by viewModel.selectedConfigForQr.collectAsStateWithLifecycle()
     val exportPayload by viewModel.exportPayload.collectAsStateWithLifecycle()
+    val xrayVersion by viewModel.xrayVersion.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.DISCOVER) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -135,6 +136,12 @@ private fun ConfigYabApp(
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(currentTab) {
+        if (currentTab == AppTab.SETTINGS) {
+            viewModel.loadXrayVersionIfNeeded()
         }
     }
 
@@ -305,7 +312,7 @@ private fun ConfigYabApp(
 
                             AppTab.SETTINGS -> SettingsScreen(
                                 settings = settings,
-                                xrayVersion = viewModel.xrayVersion,
+                                xrayVersion = xrayVersion,
                                 onAutoUpdateChange = viewModel::setAutoUpdateOnStart,
                                 onHideFailedChange = viewModel::setHideFailedConfigs,
                                 onPingModeChange = viewModel::setPingMode,

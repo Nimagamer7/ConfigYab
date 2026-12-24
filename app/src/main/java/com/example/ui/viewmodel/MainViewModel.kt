@@ -15,6 +15,7 @@ import com.example.data.network.RealDelayTester
 import com.example.data.repository.ConfigRepository
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,7 +67,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         realDelayTester = realDelayTester
     )
 
-    val xrayVersion: String? by lazy { repository.getXrayVersion() }
+    private val _xrayVersion = MutableStateFlow<String?>(null)
+    val xrayVersion: StateFlow<String?> = _xrayVersion.asStateFlow()
+    private var xrayVersionRequested = false
+
+    fun loadXrayVersionIfNeeded() {
+        if (xrayVersionRequested) return
+        xrayVersionRequested = true
+        viewModelScope.launch(Dispatchers.IO) {
+            _xrayVersion.value = repository.getXrayVersion()
+        }
+    }
 
     val settings: StateFlow<UserSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
@@ -382,7 +393,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val mode = settings.value.pingMode
             val testUrl = settings.value.realDelayTestUrl
             try {
-                val ms = repository.pingSingle(
+                val result = repository.pingSingle(
                     config = config,
                     timeoutMs = settings.value.pingTimeoutMs,
                     mode = mode,
@@ -391,11 +402,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedConfigForDetail.value?.let { current ->
                     if (current.id == config.id) {
                         _selectedConfigForDetail.value = current.copy(
-                            pingMs = ms,
+                            pingMs = result.delayMs,
                             pingTestedAt = System.currentTimeMillis(),
                             pingType = mode.storageKey
                         )
                     }
+                }
+                if (!result.isSuccess && mode == PingMode.REAL_DELAY && !result.errorReason.isNullOrBlank()) {
+                    emitMessage("تست واقعی ناموفق: ${result.errorReason}")
                 }
             } finally {
                 _pingingConfigIds.value = _pingingConfigIds.value - config.id
@@ -421,7 +435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     total = batch.size,
                     mode = mode
                 )
-                repository.pingAll(
+                val summary = repository.pingAll(
                     configs = batch,
                     timeoutMs = settings.value.pingTimeoutMs,
                     mode = mode,
@@ -434,8 +448,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mode = mode
                     )
                 }
-                val label = if (mode == PingMode.REAL_DELAY) "تست واقعی Xray" else "تست پینگ TCP"
-                emitMessage("$label برای ${batch.size} کانفیگ پایان یافت")
+                val label = if (mode == PingMode.REAL_DELAY) "تست واقعی" else "تست TCP"
+                if (summary.healthyCount > 0) {
+                    emitMessage("$label: ${summary.healthyCount} سالم از ${summary.testedCount} کانفیگ")
+                } else {
+                    val reason = summary.topError?.let { " • علت: $it" }.orEmpty()
+                    emitMessage("$label: ۰ سالم از ${summary.testedCount} کانفیگ$reason")
+                }
             } catch (_: CancellationException) {
                 emitMessage("تست پینگ متوقف شد")
             } finally {

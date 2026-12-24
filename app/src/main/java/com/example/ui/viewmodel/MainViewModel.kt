@@ -409,7 +409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (!result.isSuccess && mode == PingMode.REAL_DELAY && !result.errorReason.isNullOrBlank()) {
-                    emitMessage("تست واقعی ناموفق: ${result.errorReason}")
+                    emitMessage("تایم‌اوت: ${result.errorReason}")
                 }
             } finally {
                 _pingingConfigIds.value = _pingingConfigIds.value - config.id
@@ -425,12 +425,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val mode = settings.value.pingMode
         val testUrl = settings.value.realDelayTestUrl
-        val batchLimit = if (mode == PingMode.REAL_DELAY) 100 else 180
         val untested = targets.filter { it.pingMs == null }
         val batch = if (untested.isNotEmpty()) {
-            (untested + targets.filter { it.pingMs != null }).take(batchLimit)
+            untested + targets.filter { it.pingMs != null }
         } else {
-            targets.take(batchLimit)
+            targets
         }
         pingJob = viewModelScope.launch {
             try {

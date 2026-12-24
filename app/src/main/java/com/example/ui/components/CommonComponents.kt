@@ -291,7 +291,7 @@ fun PingBadge(
     val (bg, fg, label) = when {
         isPinging -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, "")
         pingMs == null -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "تست")
-        pingMs < 0 -> Triple(sig.badContainer, sig.bad, if (isReal) "ناموفق" else "تایم‌اوت")
+        pingMs < 0 -> Triple(sig.badContainer, sig.bad, "تایم‌اوت")
         pingMs <= goodLimit -> Triple(sig.goodContainer, sig.good, "${pingMs}ms")
         pingMs <= mediumLimit -> Triple(sig.mediumContainer, sig.medium, "${pingMs}ms")
         else -> Triple(sig.badContainer, sig.bad, "${pingMs}ms")
@@ -313,41 +313,30 @@ fun PingBadge(
                 color = fg
             )
         } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (pingMs != null && pingMs >= 0) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(fg)
-                        )
-                    }
-                    CompositionLocalProvider(
-                        LocalLayoutDirection provides if (pingMs != null && pingMs >= 0) LayoutDirection.Ltr else LayoutDirection.Rtl
-                    ) {
-                        Text(
-                            text = label,
-                            style = if (pingMs != null && pingMs >= 0) {
-                                MonoTextStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            } else {
-                                MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-                            },
-                            color = fg
-                        )
-                    }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (pingMs != null && pingMs >= 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(fg)
+                    )
                 }
-                if (pingMs != null && pingType.isNotBlank()) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            text = if (isReal) "REAL" else "TCP",
-                            style = MonoTextStyle.copy(fontSize = 8.5.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
-                            color = fg.copy(alpha = 0.85f)
-                        )
-                    }
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (pingMs != null && pingMs >= 0) LayoutDirection.Ltr else LayoutDirection.Rtl
+                ) {
+                    Text(
+                        text = label,
+                        style = if (pingMs != null && pingMs >= 0) {
+                            MonoTextStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                        },
+                        color = fg
+                    )
                 }
             }
         }
